@@ -69,7 +69,7 @@ export function PlayerBar() {
     ? nowPlaying.hasLiveTrack ? nowPlaying.artist : t("player.liveFrom")
     : source.artist;
   const liveText = isLive && nowPlaying.hasLiveTrack
-    ? radioProvider === "legacy" ? nowPlaying.comment || "" : nowPlaying.text || nowPlaying.original
+    ? radioProvider === "legacy" ? nowPlaying.comment || "" : ""
     : "";
   const buySearchTitle = (isLive ? nowPlaying.hasLiveTrack ? nowPlaying.title : "" : source.title).trim();
   const buyUrl = buySearchTitle

@@ -6,4 +6,5 @@ export {
   getWebRadioProvider,
   getWebRadioStreamUrl,
   normalizeNowPlayingPayload,
+  parseMBRecasterTitle,
 } from './content.js';
