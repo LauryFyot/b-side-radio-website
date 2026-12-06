@@ -1,5 +1,9 @@
-const RADIO_PROVIDER = import.meta.env?.VITE_RADIO_PROVIDER === 'azuracast' ? 'azuracast' : 'legacy';
+const RADIO_PROVIDER = import.meta.env?.VITE_RADIO_PROVIDER || 'direct-https';
 const RADIO_ENDPOINTS = {
+  'direct-https': {
+    stream: import.meta.env?.VITE_STREAM_URL || 'https://stream.b-side-radio.com/stream',
+    nowPlaying: import.meta.env?.VITE_NOW_PLAYING_URL || 'https://stream.b-side-radio.com/status-json.xsl?mount=/stream',
+  },
   legacy: {
     stream: '/api/radio/legacy/stream',
     nowPlaying: '/api/radio/legacy/status-json.xsl?mount=/stream',
@@ -14,15 +18,98 @@ export const STREAM_URL = RADIO_ENDPOINTS[RADIO_PROVIDER].stream;
 export const NOW_PLAYING_URL = RADIO_ENDPOINTS[RADIO_PROVIDER].nowPlaying;
 
 export function cleanSongText(value) {
-  return String(value || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim();
+  return String(value || '')
+    .replace(/\.[a-z0-9]{2,4}$/i, '') // Remove file extensions
+    .replace(/\s*[-–—]\s*HT[A-Za-z0-9\s]*$/i, '') // Remove HT garbage at end
+    .replace(/\s*[-–—]\s*[-–—]\s+.*$/i, '') // Remove everything after double dash
+    .trim();
 }
 
+function normalizeWhitespace(value) {
+  // Replace all types of dashes and spaces with single space-dash-space
+  return String(value || '')
+    .replace(/\s*[-–—]+\s*/g, ' - ')
+    .trim();
+}
+
+function removeRadioDjTopic(value) {
+  return String(value || '')
+    .split(/\s+-\s+/)
+    .filter((part) => part.trim().toLowerCase() !== 'topic')
+    .join(' - ')
+    .trim();
+}
+
+function parseMBRecasterTitle(titleString) {
+  /**
+   * Parse MBRecaster format: $artist$ ** $title$ ** $comment$ ** $image$
+   * Smart artist extraction:
+   * - Remove " - TOPIC" from $artist$ FIRST
+   * - If title contains '-' → artist = cleaned_$artist$ + first part of title before dash
+   */
+  if (!titleString) {
+    return { artist: null, title: null, comment: null };
+  }
+
+  // Remove image filename at the end (HTxxxx.jpg pattern)
+  let cleaned = String(titleString)
+    .replace(/\s*\*\*\s*HT[^*]*\.jpg\s*$/i, '')
+    .replace(/\s*\*\*\s*\[Capture.*?\.png\].*$/i, '')
+    .trim();
+
+  if (!cleaned) {
+    return { artist: null, title: null, comment: null };
+  }
+
+  // Split by " ** " separator
+  const parts = cleaned.split('**').map((p) => p.trim());
+
+  if (parts.length < 2) {
+    return { artist: null, title: null, comment: null };
+  }
+
+  let artistFromFirst = parts[0] || null;
+  const titleRaw = parts[1] || null;
+
+  // Remove " - TOPIC" from artist FIRST (case-insensitive)
+  if (artistFromFirst) {
+    artistFromFirst = artistFromFirst.replace(/\s*-\s*TOPIC\s*$/i, '').trim();
+  }
+
+  let artist = artistFromFirst;
+  let title = titleRaw;
+
+  // Check if title contains a dash - if so, extract artist part and combine with $artist$
+  if (titleRaw && titleRaw.includes('-')) {
+    const dashParts = titleRaw.split('-', 1); // Split only on first dash
+    const artistPartFromTitle = dashParts[0]?.trim();
+    const realTitle = titleRaw.substring(titleRaw.indexOf('-') + 1).trim();
+
+    // Combine cleaned artist from first position with artist part from title
+    if (artistFromFirst && artistPartFromTitle) {
+      artist = `${artistFromFirst} - ${artistPartFromTitle}`;
+    } else if (artistPartFromTitle) {
+      artist = artistPartFromTitle;
+    } else {
+      artist = artistFromFirst;
+    }
+    title = realTitle;
+  }
+
+  // Get comment
+  const comment = parts[2]?.trim() || null;
+
+  return { artist, title, comment };
+}
+
+export { parseMBRecasterTitle };
+
 export function cleanTrackMetadata(value) {
-  return cleanSongText(value).replace(/^(?:BSL|BSK|FZ|HT|ML|SKB|SKE|TOP|TT|WU)/, '').trimStart();
+  return cleanSongText(removeRadioDjTopic(value)).replace(/^(?:BSL|BSK|FZ|HT|ML|SKB|SKE|TOP(?!IC)|TT|WU)/, '').trimStart();
 }
 
 export function splitSongText(value) {
-  return cleanSongText(value)
+  return cleanSongText(removeRadioDjTopic(value))
     .split(' - ')
     .map((part) => part.trim())
     .filter(Boolean);
@@ -85,24 +172,34 @@ export function normalizeNowPlayingPayload(payload, fallbackStationId = 1) {
     const source = Array.isArray(icecastSource)
       ? icecastSource.find((item) => String(item?.listenurl || '').endsWith('/stream')) || icecastSource[0]
       : icecastSource;
-    const metadata = String(source?.title || '').split(' - ').map((part) => part.trim());
-    const [artist = '', title = '', comment = '', image = ''] = metadata;
-    const trackTitle = cleanTrackMetadata(title);
-    const trackArtist = cleanTrackMetadata(artist);
-    const trackComment = cleanSongText(comment);
-    const imageUrl = /^https?:\/\//i.test(image) ? image : '';
-    const text = trackComment;
+    
+    // Use the new MBRecaster parser
+    const parsed = parseMBRecasterTitle(source?.title);
+    console.log('[MBRecaster Raw]', source?.title);
+    console.log('[MBRecaster Parsed]', parsed);
+    
+    // Don't clean metadata yet - preserve what we parsed
+    const trackArtist = parsed.artist || '';
+    const trackTitle = parsed.title || '';
+    const trackComment = parsed.comment || '';
+
+    // Only apply cleanTrackMetadata if we have values (to avoid emptying them)
+    const finalArtist = trackArtist ? cleanTrackMetadata(trackArtist) : trackArtist;
+    const finalTitle = trackTitle ? cleanTrackMetadata(trackTitle) : trackTitle;
+
+    console.log('[Final Artist]', finalArtist);
+    console.log('[Final Title]', finalTitle);
 
     return {
       stationId: fallbackStationId,
       stationName: source?.server_name || 'B Side Radio',
-      artist: trackArtist,
-      title: trackTitle,
+      artist: finalArtist,
+      title: finalTitle,
       comment: trackComment,
-      text,
-      imageUrl,
-      hasLiveTrack: Boolean(trackTitle && trackArtist),
-      traxsourceId: findTraxsourceId([trackArtist, trackTitle, trackComment], source?.title),
+      text: '',
+      imageUrl: '',
+      hasLiveTrack: Boolean(finalTitle && finalArtist),
+      traxsourceId: findTraxsourceId([finalArtist, finalTitle, trackComment], source?.title),
       raw: payload,
     };
   }
@@ -110,7 +207,7 @@ export function normalizeNowPlayingPayload(payload, fallbackStationId = 1) {
   const station = extractStation(payload, fallbackStationId);
   const nowPlaying = station?.now_playing || station?.nowplaying || station?.live || payload?.now_playing || payload?.nowplaying || payload?.live || null;
   const track = nowPlaying?.song || nowPlaying?.track || nowPlaying || {};
-  const rawText = track?.text || track?.subtitle || track?.title || track?.name || station?.text || nowPlaying?.text || '';
+  const rawText = removeRadioDjTopic(track?.text || track?.subtitle || track?.title || track?.name || station?.text || nowPlaying?.text || '');
   const parts = splitSongText(rawText);
   const artistName = cleanTrackMetadata(track?.artist || track?.artist_name || track?.artiste || track?.artists?.[0]?.name || parts[0] || '');
   const title = cleanTrackMetadata(track?.title || track?.name || parts[1] || '')
@@ -177,12 +274,27 @@ export async function fetchWebRadioNowPlaying(fetchImpl = globalThis.fetch) {
     throw new Error(`Unable to load nowplaying (${response.status}).`);
   }
 
-  const responseText = await response.text();
+  let responseText = await response.text();
+  
+  // Fix malformed JSON from Icecast
+  // 1. Remove trailing commas before closing braces/brackets
+  responseText = responseText.replace(/,(\s*[}\]])/g, '$1');
+  
+  // 2. Count opening and closing braces to fix incomplete JSON
+  const openBraces = (responseText.match(/\{/g) || []).length;
+  const closeBraces = (responseText.match(/\}/g) || []).length;
+  const missingBraces = openBraces - closeBraces;
+  
+  if (missingBraces > 0) {
+    responseText = responseText.trim() + '}'.repeat(missingBraces);
+  }
+  
   let payload;
 
   try {
     payload = JSON.parse(responseText);
   } catch (error) {
+    console.error('[Radio API Parse Error]', error.message);
     if (RADIO_PROVIDER !== 'legacy') {
       throw error;
     }
