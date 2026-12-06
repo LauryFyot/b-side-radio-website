@@ -4,9 +4,9 @@ import scryll from "@/assets/team-scryll.png";
 import knocxx from "@/assets/team-theknocxx.png";
 
 /**
- * Flux live de la radio. Remplacer par l'URL Icecast/AzuraCast de B Side Radio.
+ * Radio stream URL is now configured via environment variables in content.js
+ * See: shared/webradio/content.js and VITE_RADIO_PROVIDER env variable
  */
-export const STREAM_URL = "https://stream.b-side-radio.com/radio.mp3";
 
 export type NowPlaying = {
   title: string;

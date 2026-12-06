@@ -1,5 +1,9 @@
-const RADIO_PROVIDER = import.meta.env?.VITE_RADIO_PROVIDER === 'azuracast' ? 'azuracast' : 'legacy';
+const RADIO_PROVIDER = import.meta.env?.VITE_RADIO_PROVIDER || 'direct-https';
 const RADIO_ENDPOINTS = {
+  'direct-https': {
+    stream: import.meta.env?.VITE_STREAM_URL || 'https://stream.b-side-radio.com/stream',
+    nowPlaying: import.meta.env?.VITE_NOW_PLAYING_URL || 'https://stream.b-side-radio.com/status-json.xsl?mount=/stream',
+  },
   legacy: {
     stream: '/api/radio/legacy/stream',
     nowPlaying: '/api/radio/legacy/status-json.xsl?mount=/stream',
